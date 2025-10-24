@@ -42,30 +42,42 @@ VR::VR(Game *game)
     m_System = vr::OpenVRInternal_ModuleContext().VRSystem();
 
     m_System->GetRecommendedRenderTargetSize(&m_RenderWidth, &m_RenderHeight);
-
+    m_AntiAliasing = 0;
+    
     float l_left = 0.0f, l_right = 0.0f, l_top = 0.0f, l_bottom = 0.0f;
     m_System->GetProjectionRaw(vr::EVREye::Eye_Left, &l_left, &l_right, &l_top, &l_bottom);
 
     float r_left = 0.0f, r_right = 0.0f, r_top = 0.0f, r_bottom = 0.0f;
     m_System->GetProjectionRaw(vr::EVREye::Eye_Right, &r_left, &r_right, &r_top, &r_bottom);
 
-    float tanHalfFov[2];
 
-    tanHalfFov[0] = std::max({ -l_left, l_right, -r_left, r_right });
-    tanHalfFov[1] = std::max({ -l_top, l_bottom, -r_top, r_bottom });
+    if (m_RenderHeight > 0) {
+        m_Aspect = (float)m_RenderWidth / (float)m_RenderHeight;
+    }
+    else {
+        m_Aspect = 1.0f;
+    }
 
-    m_TextureBounds[0].uMin = 0.5f + 0.5f * l_left / tanHalfFov[0];
-    m_TextureBounds[0].uMax = 0.5f + 0.5f * l_right / tanHalfFov[0];
-    m_TextureBounds[0].vMin = 0.5f - 0.5f * l_bottom / tanHalfFov[1];
-    m_TextureBounds[0].vMax = 0.5f - 0.5f * l_top / tanHalfFov[1];
+    float tanHalfFovH = std::max({ -l_left, l_right, -r_left, r_right });
+    float tanHalfFovV = std::max({ -l_top, l_bottom, -r_top, r_bottom });
 
-    m_TextureBounds[1].uMin = 0.5f + 0.5f * r_left / tanHalfFov[0];
-    m_TextureBounds[1].uMax = 0.5f + 0.5f * r_right / tanHalfFov[0];
-    m_TextureBounds[1].vMin = 0.5f - 0.5f * r_bottom / tanHalfFov[1];
-    m_TextureBounds[1].vMax = 0.5f - 0.5f * r_top / tanHalfFov[1];
+    // For some headsets, the driver provided texture size doesn't match the geometric aspect ratio of the lenses.
+    // In this case, we need to adjust the vertical tangent while still rendering to the recommended RT size. 
 
-    m_Aspect = tanHalfFov[0] / tanHalfFov[1];
-    m_Fov = 2.0f * atan(tanHalfFov[0]) * 360 / (3.14159265358979323846 * 2);
+    float idealAspect = tanHalfFovH / tanHalfFovV;
+    float adjustedTanHalfFovV = tanHalfFovH / m_Aspect;
+
+    m_Fov = 2.0f * atan(tanHalfFovH) * 360 / (3.14159265358979323846 * 2);
+
+    m_TextureBounds[0].uMin = 0.5f + 0.5f * l_left / tanHalfFovH;
+    m_TextureBounds[0].uMax = 0.5f + 0.5f * l_right / tanHalfFovH;
+    m_TextureBounds[0].vMin = 0.5f - 0.5f * l_bottom / adjustedTanHalfFovV;
+    m_TextureBounds[0].vMax = 0.5f - 0.5f * l_top / adjustedTanHalfFovV;
+
+    m_TextureBounds[1].uMin = 0.5f + 0.5f * r_left / tanHalfFovH;
+    m_TextureBounds[1].uMax = 0.5f + 0.5f * r_right / tanHalfFovH;
+    m_TextureBounds[1].vMin = 0.5f - 0.5f * r_bottom / adjustedTanHalfFovV;
+    m_TextureBounds[1].vMax = 0.5f - 0.5f * r_top / adjustedTanHalfFovV;
 
     InstallApplicationManifest("manifest.vrmanifest");
     SetActionManifest("action_manifest.json");
@@ -190,10 +202,10 @@ void VR::CreateVRTextures()
     m_Game->m_MaterialSystem->isGameRunning = true;
 
     m_CreatingTextureID = Texture_LeftEye;
-    m_LeftEyeTexture = m_Game->m_MaterialSystem->CreateNamedRenderTargetTextureEx("leftEye0", m_RenderWidth, m_RenderHeight, RT_SIZE_NO_CHANGE, m_Game->m_MaterialSystem->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SHARED, TEXTUREFLAGS_NOMIP);
+    m_LeftEyeTexture = m_Game->m_MaterialSystem->CreateNamedRenderTargetTextureEx("leftEye0", m_RenderWidth, m_RenderHeight, RT_SIZE_NO_CHANGE, m_Game->m_MaterialSystem->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SEPARATE, TEXTUREFLAGS_NOMIP);
     
     m_CreatingTextureID = Texture_RightEye;
-    m_RightEyeTexture = m_Game->m_MaterialSystem->CreateNamedRenderTargetTextureEx("rightEye0", m_RenderWidth, m_RenderHeight, RT_SIZE_NO_CHANGE, m_Game->m_MaterialSystem->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SHARED, TEXTUREFLAGS_NOMIP);
+    m_RightEyeTexture = m_Game->m_MaterialSystem->CreateNamedRenderTargetTextureEx("rightEye0", m_RenderWidth, m_RenderHeight, RT_SIZE_NO_CHANGE, m_Game->m_MaterialSystem->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SEPARATE, TEXTUREFLAGS_NOMIP);
     
     m_CreatingTextureID = Texture_HUD;
     m_HUDTexture = m_Game->m_MaterialSystem->CreateNamedRenderTargetTextureEx("vrHUD", windowWidth, windowHeight, RT_SIZE_NO_CHANGE, m_Game->m_MaterialSystem->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SHARED, TEXTUREFLAGS_NOMIP);
@@ -564,55 +576,6 @@ void VR::ProcessInput()
 
         // Wrap from 0 to 360
         m_RotationOffset -= 360 * std::floor(m_RotationOffset / 360);
-    }
-
-    // TODO: Instead of ClientCmding, override Usercmd in CreateMove
-    if (GetAnalogActionData(m_ActionWalk, analogActionData))		
-    {
-        bool pushingStickX = true;
-        bool pushingStickY = true;
-        if (analogActionData.y > 0.5)	
-        {
-            m_Game->ClientCmd_Unrestricted("-back");
-            m_Game->ClientCmd_Unrestricted("+forward");
-        }
-        else if (analogActionData.y < -0.5)		
-        {
-            m_Game->ClientCmd_Unrestricted("-forward");
-            m_Game->ClientCmd_Unrestricted("+back");
-        }
-        else
-        {
-            m_Game->ClientCmd_Unrestricted("-back");
-            m_Game->ClientCmd_Unrestricted("-forward");
-            pushingStickY = false;
-        }
-
-        if (analogActionData.x > 0.5)		
-        {
-            m_Game->ClientCmd_Unrestricted("-moveleft");
-            m_Game->ClientCmd_Unrestricted("+moveright");
-        }
-        else if (analogActionData.x < -0.5)		
-        {
-            m_Game->ClientCmd_Unrestricted("-moveright");
-            m_Game->ClientCmd_Unrestricted("+moveleft");
-        }
-        else
-        {
-            m_Game->ClientCmd_Unrestricted("-moveright");
-            m_Game->ClientCmd_Unrestricted("-moveleft");
-            pushingStickX = false;
-        }
-
-        m_PushingThumbstick = pushingStickX || pushingStickY;
-    }
-    else
-    {
-        m_Game->ClientCmd_Unrestricted("-forward");
-        m_Game->ClientCmd_Unrestricted("-back");
-        m_Game->ClientCmd_Unrestricted("-moveleft");
-        m_Game->ClientCmd_Unrestricted("-moveright");
     }
 
     if (PressedDigitalAction(m_ActionPrimaryAttack))
@@ -1056,6 +1019,7 @@ void VR::ParseConfigFile()
     m_HudDistance = std::stof(userConfig["HudDistance"]);
     m_HudSize = std::stof(userConfig["HudSize"]);
     m_HudAlwaysVisible = userConfig["HudAlwaysVisible"] == "true";
+    m_AntiAliasing = std::stol(userConfig["AntiAliasing"]);
 }
 
 void VR::WaitForConfigUpdate()
